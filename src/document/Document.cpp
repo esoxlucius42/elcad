@@ -38,24 +38,43 @@ bool sketchHasSelectedEntities(const Sketch* sketch)
 
 std::vector<Document::SelectedItem> dedupeSelectionItems(const std::vector<Document::SelectedItem>& items)
 {
-    std::vector<Document::SelectedItem> deduped;
-    deduped.reserve(items.size());
+    if (items.size() <= 1) return items;
 
-    for (const auto& item : items) {
-        if (std::find(deduped.begin(), deduped.end(), item) == deduped.end())
-            deduped.push_back(item);
-    }
+    auto sorted = items;
+    std::sort(sorted.begin(), sorted.end(), [](const Document::SelectedItem& a, const Document::SelectedItem& b) {
+        if (a.type != b.type) return static_cast<int>(a.type) < static_cast<int>(b.type);
+        if (a.bodyId != b.bodyId) return a.bodyId < b.bodyId;
+        if (a.sketchId != b.sketchId) return a.sketchId < b.sketchId;
+        if (a.entityId != b.entityId) return a.entityId < b.entityId;
+        return a.index < b.index;
+    });
 
-    return deduped;
+    auto last = std::unique(sorted.begin(), sorted.end(), [](const Document::SelectedItem& a, const Document::SelectedItem& b) {
+        return a.type == b.type && a.bodyId == b.bodyId
+            && a.sketchId == b.sketchId && a.entityId == b.entityId
+            && a.index == b.index;
+    });
+    sorted.erase(last, sorted.end());
+    return sorted;
 }
 
 } // namespace
+
+void Document::rebuildBodyIndexMap() const
+{
+    m_bodyIndexMap.clear();
+    for (size_t i = 0; i < m_bodies.size(); ++i) {
+        m_bodyIndexMap[m_bodies[i]->id()] = i;
+    }
+}
 
 Body* Document::addBody(const QString& name)
 {
     auto body = std::make_unique<Body>(name);
     Body* ptr = body.get();
     m_bodies.push_back(std::move(body));
+    // Invalidate the index map — it will be rebuilt lazily on next lookup
+    m_bodyIndexMap.clear();
     LOG_INFO("Document: body added — id={} name='{}' total={}",
              ptr->id(), name.toStdString(), m_bodies.size());
     emit bodyAdded(ptr);
@@ -73,6 +92,7 @@ void Document::removeBody(quint64 id)
     LOG_INFO("Document: body removed — id={} name='{}' remaining={}",
              id, (*it)->name().toStdString(), m_bodies.size() - 1);
     m_bodies.erase(it);
+    m_bodyIndexMap.clear();
     emit bodyRemoved(id);
 }
 
@@ -99,6 +119,7 @@ void Document::reinsertBody(std::unique_ptr<Body> body)
               body->id(), body->name().toStdString());
     Body* ptr = body.get();
     m_bodies.push_back(std::move(body));
+    m_bodyIndexMap.clear();
     emit bodyAdded(ptr);
 }
 
@@ -236,16 +257,26 @@ std::vector<Document::SelectedItem> Document::selectionItems() const
 
 bool Document::syncBodySelectionFlags()
 {
+    // Ensure the index map is current so we can use it for lookups
+    rebuildBodyIndexMap();
+
+    // Convert selected body IDs to vector indices via the index map — O(n_selection)
+    std::unordered_set<size_t> selectedIndices;
+    for (const auto& item : m_selection) {
+        if (item.type == SelectedItem::Type::Body) {
+            auto it = m_bodyIndexMap.find(item.bodyId);
+            if (it != m_bodyIndexMap.end()) {
+                selectedIndices.insert(it->second);
+            }
+        }
+    }
+
+    // Iterate by index, using the index map to avoid repeated ID lookups
     bool changed = false;
-    for (auto& body : m_bodies) {
-        const bool shouldSelect = std::any_of(m_selection.begin(),
-                                              m_selection.end(),
-                                              [&](const SelectedItem& item) {
-                                                  return item.type == SelectedItem::Type::Body
-                                                      && item.bodyId == body->id();
-                                              });
-        if (body->selected() != shouldSelect) {
-            body->setSelected(shouldSelect);
+    for (size_t i = 0; i < m_bodies.size(); ++i) {
+        const bool shouldSelect = selectedIndices.count(i);
+        if (m_bodies[i]->selected() != shouldSelect) {
+            m_bodies[i]->setSelected(shouldSelect);
             changed = true;
         }
     }
@@ -312,21 +343,29 @@ void Document::clearSketchSelection(quint64 sketchId)
 
 Body* Document::singleSelectedBody() const
 {
+    // Ensure the index map is current so we can use it for lookups
+    rebuildBodyIndexMap();
+
+    // Build a set of selected body indices from selection items — O(n_selection)
+    std::unordered_set<size_t> selectedIndices;
+    for (const auto& item : m_selection) {
+        if (isSketchSelectionType(item.type)) continue;
+        auto it = m_bodyIndexMap.find(item.bodyId);
+        if (it != m_bodyIndexMap.end()) {
+            selectedIndices.insert(it->second);
+        }
+    }
+
+    // Iterate by index, using the index map to avoid repeated scans of m_selection
     Body* found = nullptr;
-    for (auto& body : m_bodies) {
-        const bool bodySelected = std::any_of(m_selection.begin(),
-                                              m_selection.end(),
-                                              [&](const SelectedItem& item) {
-                                                  return !isSketchSelectionType(item.type)
-                                                      && item.bodyId == body->id();
-                                              });
-        if (!bodySelected)
+    for (size_t i = 0; i < m_bodies.size(); ++i) {
+        if (!selectedIndices.count(i))
             continue;
 
         if (found)
-            return nullptr;
+            return nullptr; // multiple bodies selected — ambiguous
 
-        found = body.get();
+        found = m_bodies[i].get();
     }
 
     if (found)
