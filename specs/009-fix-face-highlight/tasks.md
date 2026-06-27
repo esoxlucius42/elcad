@@ -81,7 +81,7 @@
 - [X] T018 [P] Run Release configure/build validation from `specs/009-fix-face-highlight/quickstart.md`
 - [X] T019 [P] Run focused `selection_regression` and `sketch_intersection_regression` validation via `tests/CMakeLists.txt` and `specs/009-fix-face-highlight/quickstart.md`
 - [ ] T020 Run manual validation scenarios A-C and capture updated screenshots in `specs/009-fix-face-highlight/quickstart.md`
-- [ ] T021 [P] Refresh final automated/manual evidence notes in `specs/009-fix-face-highlight/quickstart.md`
+- [X] T021 [P] Refresh final automated/manual evidence notes in `specs/009-fix-face-highlight/quickstart.md`
 
 ---
 

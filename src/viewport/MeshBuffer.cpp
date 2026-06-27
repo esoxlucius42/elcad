@@ -309,9 +309,11 @@ QVector3D MeshBuffer::triangleNormal(int triIdx) const
 {
     size_t base = static_cast<size_t>(triIdx) * 3;
     if (base + 2 >= m_pickIndices.size()) return QVector3D(0,0,0);
-    const QVector3D& v0 = m_pickVerts[m_pickIndices[base+0]];
-    const QVector3D& v1 = m_pickVerts[m_pickIndices[base+1]];
-    const QVector3D& v2 = m_pickVerts[m_pickIndices[base+2]];
+    unsigned i0 = m_pickIndices[base+0], i1 = m_pickIndices[base+1], i2 = m_pickIndices[base+2];
+    if (i0 >= m_pickVerts.size() || i1 >= m_pickVerts.size() || i2 >= m_pickVerts.size()) return QVector3D(0,0,0);
+    const QVector3D& v0 = m_pickVerts[i0];
+    const QVector3D& v1 = m_pickVerts[i1];
+    const QVector3D& v2 = m_pickVerts[i2];
     QVector3D e1 = v1 - v0;
     QVector3D e2 = v2 - v0;
     QVector3D n = QVector3D::crossProduct(e1, e2);
@@ -379,9 +381,11 @@ bool MeshBuffer::rayIntersectDetailed(const QVector3D& origin, const QVector3D& 
                     int tri = m_triOrder[node.start + i];
                     size_t base = static_cast<size_t>(tri) * 3;
                     if (base + 2 >= m_pickIndices.size()) continue;
-                    const QVector3D& v0 = m_pickVerts[m_pickIndices[base+0]];
-                    const QVector3D& v1 = m_pickVerts[m_pickIndices[base+1]];
-                    const QVector3D& v2 = m_pickVerts[m_pickIndices[base+2]];
+                    unsigned i0 = m_pickIndices[base+0], i1 = m_pickIndices[base+1], i2 = m_pickIndices[base+2];
+                    if (i0 >= m_pickVerts.size() || i1 >= m_pickVerts.size() || i2 >= m_pickVerts.size()) continue;
+                    const QVector3D& v0 = m_pickVerts[i0];
+                    const QVector3D& v1 = m_pickVerts[i1];
+                    const QVector3D& v2 = m_pickVerts[i2];
 
                     QVector3D edge1 = v1 - v0;
                     QVector3D edge2 = v2 - v0;
@@ -434,9 +438,11 @@ bool MeshBuffer::rayIntersectDetailed(const QVector3D& origin, const QVector3D& 
         const size_t n = m_pickIndices.size();
         int triIndex = 0;
         for (size_t i = 0; i + 2 < n; i += 3, ++triIndex) {
-            const QVector3D& v0 = m_pickVerts[m_pickIndices[i]];
-            const QVector3D& v1 = m_pickVerts[m_pickIndices[i+1]];
-            const QVector3D& v2 = m_pickVerts[m_pickIndices[i+2]];
+            unsigned vi0 = m_pickIndices[i], vi1 = m_pickIndices[i+1], vi2 = m_pickIndices[i+2];
+            if (vi0 >= m_pickVerts.size() || vi1 >= m_pickVerts.size() || vi2 >= m_pickVerts.size()) continue;
+            const QVector3D& v0 = m_pickVerts[vi0];
+            const QVector3D& v1 = m_pickVerts[vi1];
+            const QVector3D& v2 = m_pickVerts[vi2];
 
             QVector3D edge1 = v1 - v0;
             QVector3D edge2 = v2 - v0;

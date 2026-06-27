@@ -29,6 +29,13 @@ void Grid::render(const QMatrix4x4& view, const QMatrix4x4& proj,
     if (!m_initialized || !m_shader.isValid()) return;
 
     QMatrix4x4 invVP = (proj * view).inverted();
+    render(view, proj, invVP, near_, far_);
+}
+
+void Grid::render(const QMatrix4x4& view, const QMatrix4x4& proj,
+                  const QMatrix4x4& invVP, float near_, float far_)
+{
+    if (!m_initialized || !m_shader.isValid()) return;
 
     m_shader.bind();
     m_shader.setMat4("uInvViewProj", invVP);

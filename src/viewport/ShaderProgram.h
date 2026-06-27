@@ -5,6 +5,8 @@
 #include <QVector2D>
 #include <QVector3D>
 #include <QVector4D>
+#include <unordered_map>
+#include <string>
 
 namespace elcad {
 
@@ -30,8 +32,10 @@ public:
 
 private:
     GLuint compileShader(GLenum type, const QString& path);
+    GLint getCachedUniformLocation(const char* name);
 
     GLuint m_program{0};
+    std::unordered_map<std::string, GLint> m_uniformLocations;
 };
 
 } // namespace elcad

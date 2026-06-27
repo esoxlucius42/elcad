@@ -53,6 +53,103 @@
 
 namespace elcad {
 
+#ifdef ELCAD_HAVE_OCCT
+namespace {
+
+struct FaceSketchPlaneResolution {
+    bool        hasFaceSelection{false};
+    bool        success{false};
+    SketchPlane plane;
+    QString     error;
+};
+
+FaceSketchPlaneResolution resolveSelectedFaceSketchPlane(Document* document, Renderer& renderer)
+{
+    FaceSketchPlaneResolution result;
+    if (!document)
+        return result;
+
+    quint64 bodyId = 0;
+    std::vector<int> selectedTriangles;
+
+    for (const auto& item : document->selectionItems()) {
+        if (item.type != Document::SelectedItem::Type::Face)
+            continue;
+
+        result.hasFaceSelection = true;
+
+        if (item.index < 0)
+            continue;
+
+        if (bodyId == 0) {
+            bodyId = item.bodyId;
+        } else if (item.bodyId != bodyId) {
+            result.error = "Select faces from a single body to start a sketch on them.";
+            return result;
+        }
+
+        selectedTriangles.push_back(item.index);
+    }
+
+    if (!result.hasFaceSelection)
+        return result;
+
+    if (bodyId == 0 || selectedTriangles.empty()) {
+        result.error = "Select a single face to start a sketch on it.";
+        return result;
+    }
+
+    Body* body = document->bodyById(bodyId);
+    if (!body || !body->hasShape()) {
+        result.error = "The selected face belongs to an invalid body.";
+        return result;
+    }
+
+    std::sort(selectedTriangles.begin(), selectedTriangles.end());
+    selectedTriangles.erase(std::unique(selectedTriangles.begin(), selectedTriangles.end()),
+                            selectedTriangles.end());
+
+    std::vector<int> resolvedTriangles =
+        renderer.resolveFaceSelectionTriangles(body, selectedTriangles.front(), 10.0f, 1e-3f);
+    std::sort(resolvedTriangles.begin(), resolvedTriangles.end());
+    resolvedTriangles.erase(std::unique(resolvedTriangles.begin(), resolvedTriangles.end()),
+                            resolvedTriangles.end());
+
+    if (resolvedTriangles.empty() || resolvedTriangles != selectedTriangles) {
+        result.error =
+            "Select exactly one face to start a sketch on it.\n"
+            "Clear any extra face selections or clear the selection to sketch on a base plane.";
+        return result;
+    }
+
+    TopoDS_Face selectedFace;
+    const int faceOrdinal = renderer.faceOrdinalForTriangle(body, selectedTriangles.front());
+    if (faceOrdinal >= 0) {
+        int currentOrdinal = 0;
+        for (TopExp_Explorer exp(body->shape(), TopAbs_FACE); exp.More(); exp.Next(), ++currentOrdinal) {
+            if (currentOrdinal == faceOrdinal) {
+                selectedFace = TopoDS::Face(exp.Current());
+                break;
+            }
+        }
+    }
+
+    if (selectedFace.IsNull())
+        selectedFace = renderer.buildFaceFromTriangles(body, resolvedTriangles);
+
+    if (selectedFace.IsNull()) {
+        result.error = "The selected face could not be converted into a sketch plane.";
+        return result;
+    }
+
+    result.success = true;
+    result.plane = SketchPlane::fromFace(selectedFace);
+    return result;
+}
+
+} // namespace
+#endif
+
 MainWindow::MainWindow(QWidget* parent)
     : QMainWindow(parent)
     , m_document(std::make_unique<Document>())
@@ -101,6 +198,8 @@ MainWindow::MainWindow(QWidget* parent)
             m_viewport, [this](quint64) { m_viewport->update(); });
     connect(m_document.get(), &Document::selectionChanged,
             m_viewport, [this]() { m_viewport->update(); });
+    connect(m_document.get(), &Document::selectionChanged,
+            this, [this]() { updateSketchEntryButtons(); });
     connect(m_document.get(), &Document::sketchVisibilityChanged,
             m_viewport, [this](Sketch*) { m_viewport->update(); });
 
@@ -114,6 +213,7 @@ MainWindow::MainWindow(QWidget* parent)
             m_statusMode->setText("Mode: Select");
             if (m_ribbon) m_ribbon->setSketchMode(false);
         }
+        updateSketchEntryButtons();
     });
     connect(m_viewport, &ViewportWidget::requestExitSketch,
             this, &MainWindow::exitSketch);
@@ -130,8 +230,10 @@ MainWindow::MainWindow(QWidget* parent)
         if (m_ribbon) m_ribbon->setSketchMode(true);
         m_statusSnap->setText(QString("Plane: %1").arg(sketch->plane().name()));
         activateSketchTool(0);  // start in selection mode
+        updateSketchEntryButtons();
     });
 
+    updateSketchEntryButtons();
     LOG_INFO("MainWindow: ready");
 }
 
@@ -251,6 +353,8 @@ void MainWindow::setupRibbon()
     tb->addWidget(m_ribbon);
 
     // ── Sketch plane entry ────────────────────────────────────────────────────
+    connect(m_ribbon->btnFaceSketch, &QToolButton::clicked,
+            this, &MainWindow::enterSketchFromSelectedFace);
     connect(m_ribbon->btnFrontPlane, &QToolButton::clicked,
             this, [this]{ enterSketch(0); });
     connect(m_ribbon->btnTopPlane,   &QToolButton::clicked,
@@ -448,19 +552,8 @@ void MainWindow::setupStatusBar()
 
 // ── Sketch helpers ────────────────────────────────────────────────────────────
 
-void MainWindow::enterSketch(int planeId)
+void MainWindow::beginSketchOnPlane(const SketchPlane& plane)
 {
-    if (m_viewport->inSketchMode())
-        exitSketch();
-
-    SketchPlane plane;
-    switch (planeId) {
-    case 0: plane = SketchPlane::xz(); break;
-    case 1: plane = SketchPlane::xy(); break;
-    case 2: plane = SketchPlane::yz(); break;
-    default: plane = SketchPlane::xz(); break;
-    }
-
     LOG_INFO("MainWindow: entering sketch mode on plane '{}'", plane.name().toStdString());
     m_document->beginSketch(plane);  // triggers activeSketchChanged → enterSketchMode
 
@@ -468,6 +561,64 @@ void MainWindow::enterSketch(int planeId)
 
     m_statusSnap->setText(QString("Plane: %1").arg(plane.name()));
     activateSketchTool(0);  // start in selection mode — user picks a tool explicitly
+    updateSketchEntryButtons();
+}
+
+void MainWindow::enterSketch(int planeId)
+{
+    if (m_viewport->inSketchMode())
+        exitSketch();
+
+    SketchPlane plane;
+#ifdef ELCAD_HAVE_OCCT
+    FaceSketchPlaneResolution facePlane =
+        resolveSelectedFaceSketchPlane(m_document.get(), m_viewport->renderer());
+    if (facePlane.hasFaceSelection) {
+        if (!facePlane.success) {
+            LOG_WARN("MainWindow: cannot enter sketch from selected face: {}",
+                     facePlane.error.toStdString());
+            QMessageBox::warning(this, "Sketch on Face", facePlane.error);
+            return;
+        }
+        plane = facePlane.plane;
+    } else
+#endif
+    switch (planeId) {
+    case 0: plane = SketchPlane::xz(); break;
+    case 1: plane = SketchPlane::xy(); break;
+    case 2: plane = SketchPlane::yz(); break;
+    default: plane = SketchPlane::xz(); break;
+    }
+
+    beginSketchOnPlane(plane);
+}
+
+void MainWindow::enterSketchFromSelectedFace()
+{
+#ifdef ELCAD_HAVE_OCCT
+    if (m_viewport->inSketchMode())
+        exitSketch();
+
+    FaceSketchPlaneResolution facePlane =
+        resolveSelectedFaceSketchPlane(m_document.get(), m_viewport->renderer());
+    if (!facePlane.hasFaceSelection) {
+        facePlane.error = "Select a single face to start a sketch on it.";
+    }
+
+    if (!facePlane.success) {
+        LOG_WARN("MainWindow: cannot enter sketch from selected face: {}",
+                 facePlane.error.toStdString());
+        QMessageBox::warning(this, "Sketch on Face", facePlane.error);
+        updateSketchEntryButtons();
+        return;
+    }
+
+    beginSketchOnPlane(facePlane.plane);
+#else
+    QMessageBox::warning(this,
+                         "Sketch on Face",
+                         "Face-based sketching requires OpenCASCADE support.");
+#endif
 }
 
 void MainWindow::exitSketch()
@@ -480,6 +631,7 @@ void MainWindow::exitSketch()
     if (m_ribbon) m_ribbon->setSketchMode(false);
 
     m_statusSnap->setText("Snap: Grid");
+    updateSketchEntryButtons();
 }
 
 void MainWindow::activateSketchTool(int toolId)
@@ -506,6 +658,35 @@ void MainWindow::activateSketchTool(int toolId)
         m_statusMode->setText("Sketch | " + m_currentTool->statusHint());
     else
         m_statusMode->setText("Sketch | Select");
+}
+
+void MainWindow::updateSketchEntryButtons()
+{
+    if (!m_ribbon || !m_ribbon->btnFaceSketch)
+        return;
+
+#ifdef ELCAD_HAVE_OCCT
+    const bool inSketchMode = m_viewport && m_viewport->inSketchMode();
+    const FaceSketchPlaneResolution facePlane =
+        resolveSelectedFaceSketchPlane(m_document.get(), m_viewport->renderer());
+
+    QString tooltip = "Select a single face to start a sketch on it.";
+    bool enabled = false;
+    if (inSketchMode) {
+        tooltip = "Finish the current sketch before starting a new sketch on a face.";
+    } else if (facePlane.hasFaceSelection && facePlane.success) {
+        tooltip = "Sketch on selected face";
+        enabled = true;
+    } else if (facePlane.hasFaceSelection && !facePlane.error.isEmpty()) {
+        tooltip = facePlane.error;
+    }
+
+    m_ribbon->btnFaceSketch->setEnabled(enabled);
+    m_ribbon->btnFaceSketch->setToolTip(tooltip);
+#else
+    m_ribbon->btnFaceSketch->setEnabled(false);
+    m_ribbon->btnFaceSketch->setToolTip("Face-based sketching requires OpenCASCADE support.");
+#endif
 }
 
 void MainWindow::updateSketchToolButtons(int activeId)

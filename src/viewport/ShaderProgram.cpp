@@ -42,6 +42,22 @@ bool ShaderProgram::load(const QString& vertPath, const QString& fragPath)
 
     glDeleteShader(vert);
     glDeleteShader(frag);
+
+    // Pre-populate uniform location cache for all uniforms used across the codebase
+    static const char* kUniforms[] = {
+        "uModel",     "uView",      "uProjection",  "uNormalMatrix",
+        "uObjectColor","uCamPos",   "uAlpha",       "uLightDir",
+        "uLightColor","uSkyColor",  "ugroundColor", "uFillDir",
+        "uFillColor", "uViewPos",   "uColor",       "uMVP",
+        "uInvViewProj","uNear",     "uFar",
+    };
+    for (const char* name : kUniforms) {
+        GLint loc = glGetUniformLocation(m_program, name);
+        if (loc >= 0) {
+            m_uniformLocations[name] = loc;
+        }
+    }
+
     return m_program != 0;
 }
 
@@ -87,39 +103,53 @@ GLuint ShaderProgram::compileShader(GLenum type, const QString& path)
 void ShaderProgram::bind()    { glUseProgram(m_program); }
 void ShaderProgram::release() { glUseProgram(0); }
 
+GLint ShaderProgram::getCachedUniformLocation(const char* name)
+{
+    auto it = m_uniformLocations.find(name);
+    if (it != m_uniformLocations.end()) {
+        return it->second;
+    }
+    // Fallback: query once and cache the result for future calls
+    GLint loc = glGetUniformLocation(m_program, name);
+    if (loc >= 0) {
+        m_uniformLocations[name] = loc;
+    }
+    return loc;
+}
+
 void ShaderProgram::setMat4(const char* name, const QMatrix4x4& m)
 {
-    GLint loc = glGetUniformLocation(m_program, name);
+    GLint loc = getCachedUniformLocation(name);
     if (loc >= 0) glUniformMatrix4fv(loc, 1, GL_FALSE, m.constData());
 }
 
 void ShaderProgram::setMat3(const char* name, const QMatrix3x3& m)
 {
-    GLint loc = glGetUniformLocation(m_program, name);
+    GLint loc = getCachedUniformLocation(name);
     if (loc >= 0) glUniformMatrix3fv(loc, 1, GL_FALSE, m.constData());
 }
 
 void ShaderProgram::setVec3(const char* name, const QVector3D& v)
 {
-    GLint loc = glGetUniformLocation(m_program, name);
+    GLint loc = getCachedUniformLocation(name);
     if (loc >= 0) glUniform3f(loc, v.x(), v.y(), v.z());
 }
 
 void ShaderProgram::setVec4(const char* name, const QVector4D& v)
 {
-    GLint loc = glGetUniformLocation(m_program, name);
+    GLint loc = getCachedUniformLocation(name);
     if (loc >= 0) glUniform4f(loc, v.x(), v.y(), v.z(), v.w());
 }
 
 void ShaderProgram::setFloat(const char* name, float v)
 {
-    GLint loc = glGetUniformLocation(m_program, name);
+    GLint loc = getCachedUniformLocation(name);
     if (loc >= 0) glUniform1f(loc, v);
 }
 
 void ShaderProgram::setInt(const char* name, int v)
 {
-    GLint loc = glGetUniformLocation(m_program, name);
+    GLint loc = getCachedUniformLocation(name);
     if (loc >= 0) glUniform1i(loc, v);
 }
 

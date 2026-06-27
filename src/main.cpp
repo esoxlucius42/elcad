@@ -22,6 +22,14 @@ int main(int argc, char* argv[])
         waylandRedirected = true;
     }
 
+    // Force Qt RHI to use desktop OpenGL instead of the default GLES2.
+    // The app uses QOpenGLWidget with a desktop-GL 3.3 context — without
+    // this, QRhiGles2 fails to make the context current and crashes.
+    if (qgetenv("QT_RHI_BACKEND").isEmpty())
+    {
+        qputenv("QT_RHI_BACKEND", "gl");
+    }
+
     elcad::Application app(argc, argv);
     // Logger is initialised inside Application::Application() so we can
     // log from here onward.

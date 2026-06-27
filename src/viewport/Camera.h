@@ -35,6 +35,9 @@ public:
     QMatrix4x4 projectionMatrix() const;
     QVector3D  position()         const;
 
+    // Cached inverted VP matrix (projection * view)⁻¹ — avoids per-frame recomputation
+    QMatrix4x4 invertedVP() const;
+
     float nearPlane() const { return m_near; }
     float farPlane()  const { return m_far;  }
     float fov()       const { return m_fov;  }
@@ -55,7 +58,7 @@ public:
 
     // Toggle perspective / orthographic
     bool isPerspective() const { return m_perspective; }
-    void setPerspective(bool on) { m_perspective = on; }
+    void setPerspective(bool on) { m_perspective = on; invalidateInvertedVP(); }
 
 private:
     // Orbit target + spherical coords
@@ -75,6 +78,15 @@ private:
     QPoint m_dragStart;
     float  m_dragYaw{0}, m_dragPitch{0};
     QVector3D m_dragTarget;
+
+    // ── Cache for expensive operations (dirty-flag pattern) ──────────────────────
+    mutable bool   m_positionDirty{true};
+    mutable QVector3D m_cachedPosition;
+    mutable bool   m_invertedVPDirty{true};
+    mutable QMatrix4x4 m_cachedInvertedVP;
+
+    void invalidatePositionCache() const;
+    void invalidateInvertedVP()    const;
 };
 
 } // namespace elcad

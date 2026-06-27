@@ -35,6 +35,7 @@ public:
     void setSketchMode(bool active);
 
     // ── Sketch group ──────────────────────────────────────────────────────────
+    QToolButton* btnFaceSketch{nullptr};
     QToolButton* btnFrontPlane{nullptr};
     QToolButton* btnTopPlane{nullptr};
     QToolButton* btnRightPlane{nullptr};

@@ -147,6 +147,20 @@ private:
     GLuint m_faceHighlightVao{0};
     GLuint m_faceHighlightVbo{0};
 
+    // Pre-allocated ring buffers for highlight data (eliminates per-frame allocations)
+    static constexpr size_t kHighlightCapacity = 4096;
+    std::vector<QVector3D> m_highlightCentroids;
+    std::vector<QVector3D> m_highlightVerts;
+    std::vector<QVector3D> m_highlightEdges;
+    std::vector<QVector3D> m_highlightFillVerts;
+    size_t m_hlCentroidHead{0}, m_hlCentroidTail{0};
+    size_t m_hlVertHead{0},     m_hlVertTail{0};
+    size_t m_hlEdgeHead{0},     m_hlEdgeTail{0};
+    size_t m_hlFillHead{0},     m_hlFillTail{0};
+
+    void reserveHighlightBuffer(std::vector<QVector3D>& buf,
+                                size_t& head, size_t& tail, size_t needed);
+
     // Lighting constants
     QVector3D m_lightDir{0.6f, 1.0f, 0.8f};
     QVector3D m_lightColor{1.0f, 1.0f, 1.0f};
