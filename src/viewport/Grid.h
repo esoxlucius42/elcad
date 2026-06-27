@@ -16,6 +16,12 @@ public:
                 const QMatrix4x4& proj,
                 float near_, float far_);
 
+    // Overload that accepts a pre-computed inverted VP (avoids redundant inversion)
+    void render(const QMatrix4x4& view,
+                const QMatrix4x4& proj,
+                const QMatrix4x4& invVP,
+                float near_, float far_);
+
 private:
     ShaderProgram m_shader;
     GLuint        m_vao{0};

@@ -13,6 +13,7 @@
 #include <QKeyEvent>
 #include <QRubberBand>
 #include <QSurfaceFormat>
+#include <QMessageBox>
 
 namespace elcad {
 
@@ -469,7 +470,20 @@ void ViewportWidget::handlePickClick(QPoint pos, bool addToSelection)
     if (!m_document) return;
 
     Document::SelectedItem hitItem;
-    bool hit = m_renderer.pickHitAt(pos.x(), pos.y(), m_document, m_camera, hitItem);
+    bool hit = false;
+    try {
+        hit = m_renderer.pickHitAt(pos.x(), pos.y(), m_document, m_camera, hitItem);
+    } catch (const std::exception& e) {
+        LOG_ERROR("pickHitAt threw: {}", e.what());
+        QMessageBox::critical(this, "Selection Error",
+            QString("Failed to pick object at clicked position.\n%1").arg(e.what()));
+        return;
+    } catch (...) {
+        LOG_ERROR("pickHitAt threw unknown exception");
+        QMessageBox::critical(this, "Selection Error",
+            "An unexpected error occurred during selection. Please report this bug.");
+        return;
+    }
 
     if (!hit) {
         // No body/face hit — check for hovered sketch entity.
@@ -490,34 +504,67 @@ void ViewportWidget::handlePickClick(QPoint pos, bool addToSelection)
     if (hitItem.type == Document::SelectedItem::Type::Face) {
         Body* b = m_document->bodyById(hitItem.bodyId);
         if (b) {
-            float angleDeg = 10.0f; // increased per-edge threshold for curved surfaces
-            float distanceTol = 1e-3f;
-            auto tris = m_renderer.resolveFaceSelectionTriangles(b, hitItem.index, angleDeg, distanceTol);
+            try {
+                float angleDeg = 10.0f; // increased per-edge threshold for curved surfaces
+                float distanceTol = 1e-3f;
+                auto tris = m_renderer.resolveFaceSelectionTriangles(b, hitItem.index, angleDeg, distanceTol);
 
-            std::vector<Document::SelectedItem> faceItems;
-            faceItems.reserve(tris.size());
-            for (int t : tris) {
-                Document::SelectedItem it;
-                it.bodyId = hitItem.bodyId;
-                it.type = Document::SelectedItem::Type::Face;
-                it.index = t;
-                faceItems.push_back(it);
+                std::vector<Document::SelectedItem> faceItems;
+                faceItems.reserve(tris.size());
+                for (int t : tris) {
+                    Document::SelectedItem it;
+                    it.bodyId = hitItem.bodyId;
+                    it.type = Document::SelectedItem::Type::Face;
+                    it.index = t;
+                    faceItems.push_back(it);
+                }
+
+                if (addToSelection)
+                    m_document->toggleSelections(faceItems);
+                else
+                    m_document->addSelections(faceItems);
+            } catch (const std::exception& e) {
+                LOG_ERROR("resolveFaceSelectionTriangles threw: {}", e.what());
+                QMessageBox::critical(this, "Selection Error",
+                    QString("Failed to resolve face selection.\n%1").arg(e.what()));
+                return;
+            } catch (...) {
+                LOG_ERROR("resolveFaceSelectionTriangles threw unknown exception");
+                QMessageBox::critical(this, "Selection Error",
+                    "An unexpected error occurred during face selection. Please report this bug.");
+                return;
             }
-
-            if (addToSelection)
-                m_document->toggleSelections(faceItems);
-            else
-                m_document->addSelections(faceItems);
 
             update();
             return;
         }
     }
 
-    if (addToSelection)
-        m_document->toggleSelection(hitItem);
-    else
-        m_document->addSelection(hitItem);
+    if (addToSelection) {
+        try {
+            m_document->toggleSelection(hitItem);
+        } catch (const std::exception& e) {
+            LOG_ERROR("toggleSelection threw: {}", e.what());
+            QMessageBox::critical(this, "Selection Error",
+                QString("Failed to toggle selection.\n%1").arg(e.what()));
+        } catch (...) {
+            LOG_ERROR("toggleSelection threw unknown exception");
+            QMessageBox::critical(this, "Selection Error",
+                "An unexpected error occurred during selection. Please report this bug.");
+        }
+    } else {
+        try {
+            m_document->addSelection(hitItem);
+        } catch (const std::exception& e) {
+            LOG_ERROR("addSelection threw: {}", e.what());
+            QMessageBox::critical(this, "Selection Error",
+                QString("Failed to add selection.\n%1").arg(e.what()));
+        } catch (...) {
+            LOG_ERROR("addSelection threw unknown exception");
+            QMessageBox::critical(this, "Selection Error",
+                "An unexpected error occurred during selection. Please report this bug.");
+        }
+    }
 
     update();
 }
@@ -526,41 +573,53 @@ void ViewportWidget::handleBoxSelect(QRect rect, bool addToSelection)
 {
     if (!m_document || rect.isEmpty()) return;
 
-    QMatrix4x4 vp = m_camera.projectionMatrix() * m_camera.viewMatrix();
-    int W = width(), H = height();
+    try {
+        QMatrix4x4 vp = m_camera.projectionMatrix() * m_camera.viewMatrix();
+        int W = width(), H = height();
 
-    std::vector<Document::SelectedItem> bodyItems;
-    for (auto& bodyPtr : m_document->bodies()) {
-        Body* body = bodyPtr.get();
-        if (!body->visible() || !body->hasBbox()) continue;
+        std::vector<Document::SelectedItem> bodyItems;
+        for (auto& bodyPtr : m_document->bodies()) {
+            Body* body = bodyPtr.get();
+            if (!body->visible() || !body->hasBbox()) continue;
 
-        QVector3D bmin = body->bboxMin(), bmax = body->bboxMax();
-        bool inside = false;
-        for (int i = 0; i < 8 && !inside; ++i) {
-            QVector3D corner(
-                (i & 1) ? bmax.x() : bmin.x(),
-                (i & 2) ? bmax.y() : bmin.y(),
-                (i & 4) ? bmax.z() : bmin.z());
-            QVector4D clip = vp * QVector4D(corner, 1.f);
-            if (clip.w() <= 0.f) continue;
-            float ndcX = clip.x() / clip.w();
-            float ndcY = clip.y() / clip.w();
-            int sx = static_cast<int>((ndcX * 0.5f + 0.5f) * W);
-            int sy = static_cast<int>((1.f - (ndcY * 0.5f + 0.5f)) * H);
-            if (rect.contains(sx, sy)) inside = true;
+            QVector3D bmin = body->bboxMin(), bmax = body->bboxMax();
+            bool inside = false;
+            for (int i = 0; i < 8 && !inside; ++i) {
+                QVector3D corner(
+                    (i & 1) ? bmax.x() : bmin.x(),
+                    (i & 2) ? bmax.y() : bmin.y(),
+                    (i & 4) ? bmax.z() : bmin.z());
+                QVector4D clip = vp * QVector4D(corner, 1.f);
+                if (clip.w() <= 0.f) continue;
+                float ndcX = clip.x() / clip.w();
+                float ndcY = clip.y() / clip.w();
+                int sx = static_cast<int>((ndcX * 0.5f + 0.5f) * W);
+                int sy = static_cast<int>((1.f - (ndcY * 0.5f + 0.5f)) * H);
+                if (rect.contains(sx, sy)) inside = true;
+            }
+            if (inside) {
+                Document::SelectedItem item;
+                item.type = Document::SelectedItem::Type::Body;
+                item.bodyId = body->id();
+                bodyItems.push_back(item);
+            }
         }
-        if (inside) {
-            Document::SelectedItem item;
-            item.type = Document::SelectedItem::Type::Body;
-            item.bodyId = body->id();
-            bodyItems.push_back(item);
-        }
+
+        if (addToSelection)
+            m_document->addSelections(bodyItems);
+        else
+            m_document->setSelection(bodyItems);
+    } catch (const std::exception& e) {
+        LOG_ERROR("box select threw: {}", e.what());
+        QMessageBox::critical(this, "Selection Error",
+            QString("Box selection failed:\n%1").arg(e.what()));
+        return;
+    } catch (...) {
+        LOG_ERROR("box select threw unknown exception");
+        QMessageBox::critical(this, "Selection Error",
+            "An unexpected error occurred during box selection.");
+        return;
     }
-
-    if (addToSelection)
-        m_document->addSelections(bodyItems);
-    else
-        m_document->setSelection(bodyItems);
     update();
 }
 

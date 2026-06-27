@@ -4,6 +4,7 @@
 #include <QObject>
 #include <memory>
 #include <optional>
+#include <unordered_map>
 #include <vector>
 
 namespace elcad {
@@ -94,6 +95,10 @@ private:
     int                                  m_nextSketchNumber{1};
 
     bool syncBodySelectionFlags();
+
+    // Body ID → vector index map for O(1) lookups in selection sync
+    mutable std::unordered_map<quint64, size_t> m_bodyIndexMap;
+    void rebuildBodyIndexMap() const;
 
     // Current selection (mixed types allowed)
     std::vector<SelectedItem>            m_selection;

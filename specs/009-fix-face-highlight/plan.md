@@ -1,11 +1,11 @@
 # Implementation Plan: Fix Face Highlight
 
-**Branch**: `009-fix-face-highlight` | **Date**: 2026-04-27 | **Spec**: `specs/009-fix-face-highlight/spec.md`
+**Branch**: `main` | **Date**: 2026-04-27 | **Spec**: `specs/009-fix-face-highlight/spec.md`
 **Input**: Feature specification from `/specs/009-fix-face-highlight/spec.md`
 
 ## Summary
 
-Correct the rendered face-selection highlight used during extrude-face workflows so it stays within the intended face boundary and remains visually consistent with the already-correct extrusion preview/result. The design now treats this as a combined renderer-and-selection-state bug: the selected face region must resolve to the intended bounded face, and face-only picks must not also trigger whole-body highlight styling.
+Correct the rendered face-selection highlight used during extrude-face workflows so it stays within the intended face boundary and remains visually consistent with the already-correct extrusion preview/result. The design treats this as a combined renderer-and-selection-state bug: the selected face region must resolve to the intended bounded face, and face-only picks must not also trigger whole-body highlight styling.
 
 ## Technical Context
 

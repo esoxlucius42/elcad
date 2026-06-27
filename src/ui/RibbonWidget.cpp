@@ -146,17 +146,22 @@ RibbonWidget::RibbonWidget(QWidget* parent)
     // ── Sketch group ──────────────────────────────────────────────────────────
     m_sketchGroup = new RibbonGroup("Sketch", this);
 
+    btnFaceSketch = m_sketchGroup->addButton(
+        "On\nFace", QIcon(":/assets/icons/front-plane.svg"),
+        "Select a face to start a sketch on it");
+    btnFaceSketch->setEnabled(false);
+
     btnFrontPlane = m_sketchGroup->addButton(
         "Front\nPlane", QIcon(":/assets/icons/front-plane.svg"),
-        "Front Plane\nEnter sketch on XZ plane");
+        "Front Plane\nEnter sketch on selected face or XZ plane");
 
     btnTopPlane = m_sketchGroup->addButton(
         "Top\nPlane", QIcon(":/assets/icons/top-plane.svg"),
-        "Top Plane\nEnter sketch on XY plane");
+        "Top Plane\nEnter sketch on selected face or XY plane");
 
     btnRightPlane = m_sketchGroup->addButton(
         "Right\nPlane", QIcon(":/assets/icons/right-plane.svg"),
-        "Right Plane\nEnter sketch on YZ plane");
+        "Right Plane\nEnter sketch on selected face or YZ plane");
 
     // ── Transform group ───────────────────────────────────────────────────────
     m_transformGroup = new RibbonGroup("Transform", this);

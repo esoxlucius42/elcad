@@ -70,7 +70,7 @@ This fix targets a visual mismatch where face-selection highlighting for extrusi
 
 ## Current Validation Status
 
-- **Automated validation**: Succeeded on 2026-04-27 for Release configure/build plus both `selection_regression` and `sketch_intersection_regression`.
+- **Automated validation**: Succeeded on 2026-04-27 for the current implementation with Release build verification plus both `selection_regression` and `sketch_intersection_regression`.
 - **Manual validation**: Still required. Scenario A-C screenshots and final reviewer evidence have not been captured in-session yet.
 
 ## Contracts

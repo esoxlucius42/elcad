@@ -15,6 +15,21 @@
 
 namespace elcad {
 
+// ── Ring-buffer helper for highlight data ─────────────────────────────────────
+
+void Renderer::reserveHighlightBuffer(std::vector<QVector3D>& buf,
+                                      size_t& head, size_t& tail, size_t needed)
+{
+    // If the current ring region is too small, reset to beginning
+    if (buf.size() - tail + head < needed) {
+        head = 0;
+        tail = 0;
+    }
+    if (buf.capacity() < kHighlightCapacity) {
+        buf.reserve(kHighlightCapacity);
+    }
+}
+
 bool Renderer::bindPhongSurfacePass(const QMatrix4x4& model,
                                     const QMatrix4x4& view,
                                     const QMatrix4x4& proj,
@@ -94,7 +109,7 @@ void Renderer::render(Camera& camera, Document* doc,
     QMatrix4x4 proj = camera.projectionMatrix();
 
     if (m_gridVisible)
-        m_grid.render(view, proj, camera.nearPlane(), camera.farPlane());
+        m_grid.render(view, proj, camera.invertedVP(), camera.nearPlane(), camera.farPlane());
 
     m_originMarker.render(view, proj);
 
@@ -267,67 +282,66 @@ void Renderer::drawBody(Body* body, const QMatrix4x4& view, const QMatrix4x4& pr
         m_edge.release();
     }
 
-    // ── Per-item highlights (faces/edges/vertices) ───────────────────────────
+    // ── Per-item highlights (faces/edges/vertices) — ring-buffer pattern ──────
     const auto selItems = doc ? doc->selectionItems() : std::vector<Document::SelectedItem>{};
     if (!selItems.empty()) {
-        std::vector<QVector3D> triCentroids;
-        std::vector<QVector3D> vertPoints;
-        std::vector<QVector3D> edgeLines; // pairs of points
-
         const auto& pv = mesh->pickVertices();
         const auto& pi = mesh->pickIndices();
 
+        // Reserve ring-buffer capacity once
+        reserveHighlightBuffer(m_highlightCentroids, m_hlCentroidHead, m_hlCentroidTail, selItems.size());
+        reserveHighlightBuffer(m_highlightVerts,     m_hlVertHead,     m_hlVertTail,     selItems.size());
+        reserveHighlightBuffer(m_highlightEdges,     m_hlEdgeHead,     m_hlEdgeTail,     selItems.size() * 2);
+        reserveHighlightBuffer(m_highlightFillVerts, m_hlFillHead,     m_hlFillTail,     selItems.size() * 3);
+
+        // Populate ring buffers (data written at tail, upload uses head..tail)
         for (const auto& s : selItems) {
             if (s.bodyId != body->id()) continue;
+
+            // Guard: skip selections with invalid index (-1 is the sentinel for "no index")
+            // Casting -1 to size_t wraps to UINT64_MAX, which causes silent OOB reads below.
+            if (s.index < 0) continue;
+
             if (s.type == Document::SelectedItem::Type::Face) {
                 int tri = s.index;
                 size_t base = static_cast<size_t>(tri) * 3;
-                if (base + 2 < pi.size()) {
-                    const QVector3D& a = pv[pi[base]];
-                    const QVector3D& b = pv[pi[base+1]];
-                    const QVector3D& c = pv[pi[base+2]];
-                    triCentroids.push_back((a + b + c) / 3.0f);
-                }
+                if (base + 2 >= pi.size()) continue;
+                // Validate that the stored indices are valid vertex references
+                unsigned i0 = pi[base], i1 = pi[base+1], i2 = pi[base+2];
+                if (i0 >= pv.size() || i1 >= pv.size() || i2 >= pv.size()) continue;
+
+                const QVector3D& a = pv[i0];
+                const QVector3D& b = pv[i1];
+                const QVector3D& c = pv[i2];
+                m_highlightCentroids[m_hlCentroidTail++] = (a + b + c) / 3.0f;
+
+                // Full triangle vertices for fill highlight
+                m_highlightFillVerts[m_hlFillTail++] = a;
+                m_highlightFillVerts[m_hlFillTail++] = b;
+                m_highlightFillVerts[m_hlFillTail++] = c;
             } else if (s.type == Document::SelectedItem::Type::Vertex) {
                 int vid = s.index;
                 if (vid >= 0 && static_cast<size_t>(vid) < pv.size())
-                    vertPoints.push_back(pv[vid]);
+                    m_highlightVerts[m_hlVertTail++] = pv[vid];
             } else if (s.type == Document::SelectedItem::Type::Edge) {
                 int enc = s.index;
                 int tri = enc / 3;
                 int local = enc % 3;
                 size_t base = static_cast<size_t>(tri) * 3;
-                if (base + 2 < pi.size()) {
-                    int i0 = pi[base + local];
-                    int i1 = pi[base + ((local + 1) % 3)];
-                    edgeLines.push_back(pv[i0]);
-                    edgeLines.push_back(pv[i1]);
-                }
+                if (base + 2 >= pi.size()) continue;
+                int i0 = pi[base + local];
+                int i1 = pi[base + ((local + 1) % 3)];
+                if (i0 < 0 || i0 >= static_cast<int>(pv.size())) continue;
+                if (i1 < 0 || i1 >= static_cast<int>(pv.size())) continue;
+                m_highlightEdges[m_hlEdgeTail++] = pv[i0];
+                m_highlightEdges[m_hlEdgeTail++] = pv[i1];
             }
         }
 
-        // Draw filled face highlights (preferred) -- collect tri vertices and draw as translucent yellow
-        if (!triCentroids.empty()) {
-            std::vector<QVector3D> fillVerts;
-            fillVerts.reserve(triCentroids.size() * 3);
-            // Instead of using centroids we will draw full triangles stored in selItems
-            const auto& pv = mesh->pickVertices();
-            const auto& pi = mesh->pickIndices();
-            for (const auto& s : selItems) {
-                if (s.bodyId != body->id()) continue;
-                if (s.type == Document::SelectedItem::Type::Face) {
-                    int tri = s.index;
-                    size_t base = static_cast<size_t>(tri) * 3;
-                    if (base + 2 < pi.size()) {
-                        fillVerts.push_back(pv[pi[base+0]]);
-                        fillVerts.push_back(pv[pi[base+1]]);
-                        fillVerts.push_back(pv[pi[base+2]]);
-                    }
-                }
-            }
-
-            if (!fillVerts.empty()) {
-                // Use simple blend and polygon offset to avoid z-fighting
+        // ── Filled face highlights (translucent yellow) ───────────────────────
+        {
+            size_t count = m_hlFillTail - m_hlFillHead;
+            if (count > 0) {
                 glEnable(GL_POLYGON_OFFSET_FILL);
                 glPolygonOffset(-1.f, -1.f);
                 m_edge.bind();
@@ -338,14 +352,14 @@ void Renderer::drawBody(Body* body, const QMatrix4x4& view, const QMatrix4x4& pr
 
                 glBindVertexArray(m_faceHighlightVao);
                 glBindBuffer(GL_ARRAY_BUFFER, m_faceHighlightVbo);
-                glBufferData(GL_ARRAY_BUFFER, static_cast<GLsizeiptr>(fillVerts.size() * sizeof(QVector3D)),
-                             fillVerts.data(), GL_DYNAMIC_DRAW);
+                glBufferData(GL_ARRAY_BUFFER, static_cast<GLsizeiptr>(count * sizeof(QVector3D)),
+                             m_highlightFillVerts.data() + m_hlFillHead, GL_DYNAMIC_DRAW);
                 glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 0, nullptr);
                 glEnableVertexAttribArray(0);
 
                 glEnable(GL_BLEND);
                 glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
-                glDrawArrays(GL_TRIANGLES, 0, static_cast<GLsizei>(fillVerts.size()));
+                glDrawArrays(GL_TRIANGLES, 0, static_cast<GLsizei>(count));
                 glDisable(GL_BLEND);
 
                 glDisableVertexAttribArray(0);
@@ -353,51 +367,63 @@ void Renderer::drawBody(Body* body, const QMatrix4x4& view, const QMatrix4x4& pr
                 glBindVertexArray(0);
                 m_edge.release();
                 glDisable(GL_POLYGON_OFFSET_FILL);
+
+                m_hlFillHead = m_hlFillTail;
             }
         }
 
-        // Draw vertex points
-        if (!vertPoints.empty()) {
-            m_edge.bind();
-            m_edge.setMat4("uModel", model);
-            m_edge.setMat4("uView", view);
-            m_edge.setMat4("uProjection", proj);
-            m_edge.setVec3("uColor", QVector3D(0.95f, 0.95f, 0.2f));
+        // ── Vertex points ─────────────────────────────────────────────────────
+        {
+            size_t count = m_hlVertTail - m_hlVertHead;
+            if (count > 0) {
+                m_edge.bind();
+                m_edge.setMat4("uModel", model);
+                m_edge.setMat4("uView", view);
+                m_edge.setMat4("uProjection", proj);
+                m_edge.setVec3("uColor", QVector3D(0.95f, 0.95f, 0.2f));
 
-            glBindVertexArray(m_highlightVao);
-            glBindBuffer(GL_ARRAY_BUFFER, m_highlightVbo);
-            glBufferData(GL_ARRAY_BUFFER, static_cast<GLsizeiptr>(vertPoints.size() * sizeof(QVector3D)),
-                         vertPoints.data(), GL_DYNAMIC_DRAW);
-            glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 0, nullptr);
-            glEnableVertexAttribArray(0);
-            glPointSize(10.0f);
-            glDrawArrays(GL_POINTS, 0, static_cast<GLsizei>(vertPoints.size()));
-            glDisableVertexAttribArray(0);
-            glBindBuffer(GL_ARRAY_BUFFER, 0);
-            glBindVertexArray(0);
-            m_edge.release();
+                glBindVertexArray(m_highlightVao);
+                glBindBuffer(GL_ARRAY_BUFFER, m_highlightVbo);
+                glBufferData(GL_ARRAY_BUFFER, static_cast<GLsizeiptr>(count * sizeof(QVector3D)),
+                             m_highlightVerts.data() + m_hlVertHead, GL_DYNAMIC_DRAW);
+                glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 0, nullptr);
+                glEnableVertexAttribArray(0);
+                glPointSize(10.0f);
+                glDrawArrays(GL_POINTS, 0, static_cast<GLsizei>(count));
+                glDisableVertexAttribArray(0);
+                glBindBuffer(GL_ARRAY_BUFFER, 0);
+                glBindVertexArray(0);
+                m_edge.release();
+
+                m_hlVertHead = m_hlVertTail;
+            }
         }
 
-        // Draw edge lines
-        if (!edgeLines.empty()) {
-            m_edge.bind();
-            m_edge.setMat4("uModel", model);
-            m_edge.setMat4("uView", view);
-            m_edge.setMat4("uProjection", proj);
-            m_edge.setVec3("uColor", QVector3D(0.95f, 0.95f, 0.2f));
+        // ── Edge lines ────────────────────────────────────────────────────────
+        {
+            size_t count = m_hlEdgeTail - m_hlEdgeHead;
+            if (count > 0) {
+                m_edge.bind();
+                m_edge.setMat4("uModel", model);
+                m_edge.setMat4("uView", view);
+                m_edge.setMat4("uProjection", proj);
+                m_edge.setVec3("uColor", QVector3D(0.95f, 0.95f, 0.2f));
 
-            glBindVertexArray(m_highlightVao);
-            glBindBuffer(GL_ARRAY_BUFFER, m_highlightVbo);
-            glBufferData(GL_ARRAY_BUFFER, static_cast<GLsizeiptr>(edgeLines.size() * sizeof(QVector3D)),
-                         edgeLines.data(), GL_DYNAMIC_DRAW);
-            glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 0, nullptr);
-            glEnableVertexAttribArray(0);
-            glLineWidth(2.5f);
-            glDrawArrays(GL_LINES, 0, static_cast<GLsizei>(edgeLines.size()));
-            glDisableVertexAttribArray(0);
-            glBindBuffer(GL_ARRAY_BUFFER, 0);
-            glBindVertexArray(0);
-            m_edge.release();
+                glBindVertexArray(m_highlightVao);
+                glBindBuffer(GL_ARRAY_BUFFER, m_highlightVbo);
+                glBufferData(GL_ARRAY_BUFFER, static_cast<GLsizeiptr>(count * sizeof(QVector3D)),
+                             m_highlightEdges.data() + m_hlEdgeHead, GL_DYNAMIC_DRAW);
+                glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 0, nullptr);
+                glEnableVertexAttribArray(0);
+                glLineWidth(2.5f);
+                glDrawArrays(GL_LINES, 0, static_cast<GLsizei>(count));
+                glDisableVertexAttribArray(0);
+                glBindBuffer(GL_ARRAY_BUFFER, 0);
+                glBindVertexArray(0);
+                m_edge.release();
+
+                m_hlEdgeHead = m_hlEdgeTail;
+            }
         }
     }
 #endif
@@ -897,7 +923,10 @@ std::vector<int> Renderer::expandFaceSelection(Body* body, int startTri, float a
         // current triangle reference normal/plane
         QVector3D curN = mesh->triangleNormal(cur);
         size_t curBase = static_cast<size_t>(cur) * 3;
-        QVector3D curV0 = pv[pi[curBase+0]];
+        if (curBase + 2 >= pi.size()) continue;
+        unsigned int vi0 = pi[curBase+0];
+        if (vi0 >= pv.size()) continue;
+        QVector3D curV0 = pv[vi0];
 
         for (int nb : neighbors[cur]) {
             if (nb < 0 || nb >= triCount) continue;
@@ -912,7 +941,7 @@ std::vector<int> Renderer::expandFaceSelection(Body* body, int startTri, float a
             // expansion. Rely on per-edge normal angle for traversal; keep the distance check optional
             // by only enforcing it if distanceTol > 0 and model is expected to be planar. For now,
             // skip the distance check to allow selection across smoothly curved surfaces.
-            
+
             visited[nb] = 1;
             stack.push_back(nb);
         }
@@ -950,6 +979,7 @@ TopoDS_Face Renderer::buildFaceFromTriangles(Body* body, const std::vector<int>&
         unsigned int i0 = pi[base+0];
         unsigned int i1 = pi[base+1];
         unsigned int i2 = pi[base+2];
+        if (i0 >= pv.size() || i1 >= pv.size() || i2 >= pv.size()) continue;
         std::array<std::pair<unsigned int,unsigned int>,3> edges = {{{i0,i1},{i1,i2},{i2,i0}}};
         for (auto e : edges) {
             unsigned int a = std::min(e.first, e.second);
@@ -1005,6 +1035,7 @@ TopoDS_Face Renderer::buildFaceFromTriangles(Body* body, const std::vector<int>&
     // Build OCCT polygon wire
     BRepBuilderAPI_MakePolygon poly;
     for (unsigned int vi : loop) {
+        if (vi >= pv.size()) continue;
         const QVector3D& p = pv[vi];
         poly.Add(gp_Pnt(p.x(), p.y(), p.z()));
     }

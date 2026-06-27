@@ -21,6 +21,7 @@ class RibbonWidget;
 class ToolOptionsPanel;
 class Document;
 class SketchTool;
+class SketchPlane;
 
 class MainWindow : public QMainWindow {
     Q_OBJECT
@@ -37,10 +38,13 @@ private:
     void onExportStep();
 
     // Sketch mode helpers
+    void beginSketchOnPlane(const SketchPlane& plane);
     void enterSketch(int planeId);
+    void enterSketchFromSelectedFace();
     void exitSketch();
     void activateSketchTool(int toolId);
     void updateSketchToolButtons(int activeId);
+    void updateSketchEntryButtons();
 
     // 3D operation helpers
     void onExtrude();
